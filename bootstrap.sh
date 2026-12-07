@@ -149,35 +149,6 @@ EXAMPLES:
 
 EOF
 }
-for arg in "$@"; do
-  case $arg in
-    --*=*)
-      key="${arg%%=*}"   # Extract part before '='
-      value="${arg#*=}"  # Extract part after '='
-
-
-      key="${key#--}"    # Remove leading '--' from key
-
-      # Export or store the value in a variable dynamically
-      declare "$key=$value"
-      ;;
-    *)
-      if [[ $arg == "cpp" ]]; then
-        cuda=0
-        nccl=0
-      fi
-      if [[ "$arg" == "clear" || "$arg" == "build" || "$arg" == "help" ]]; then
-        eval "cmd_$arg"
-      fi
-
-      if [[ $arg == "dir" ]]; then
-         project_name="$(basename "$PWD")"
-      fi
-
-      echo "Non Build Param: $arg"
-      ;;
-  esac
-done
 
 
 conandata_yml=$(cat <<YAML
@@ -360,17 +331,6 @@ function install_nccl(){
 
 
 
-# ========================= PYTHON ===========================
-#function configure_python(){
-##   global_python=$(which python3 2>/dev/null)
-##   if [[ ! -s "${global_python}" ]]; then
-# echo "installing python version $py_version"
-# sudo apt install -y python$py_version python$py_version-venv python$py_version-dev
-## py_path=$(which python3 | sed "s/python3/python$py_ver/g")
-#
-##   fi
-#}
-
 function configure_venv() {
   if [ -s "$venv_bin" ];then
     echo "found py bin ${venv_bin}"
@@ -418,7 +378,7 @@ function create_env_file(){
 }
 
 function populate_repo(){
-  targets=()
+  local targets=()
   for f in "${boiler_plate_files[@]}"; do
     if [[ $f == */ ]]; then
       targets+=("*$f*")
@@ -494,12 +454,22 @@ EOF
 }
 
 
-if [[ "$1" == "test" && -n $2 ]]; then
-  eval "$2"
-fi
-
-show_current_configs
-if [[ "$1" != "clear" && "$1" != "build" && "$1" != "help" && "$1" != "test" ]]; then
+function cmd_cuda(){
+  if (( cuda == 0)); then
+        nccl=0
+        echo "Cuda will not be installed"
+        remove_cuda_configs
+      else
+        configure_nvidia_drivers
+        configure_cuda_toolkit
+        if (( nccl == 0)); then
+            remove_nccl
+            echo "NCCL Library will not be included"
+        else install_nccl
+      fi
+    fi
+}
+function cmd_bootstrap(){
       populate_repo
       sudo apt update
       sudo apt install dos2unix
@@ -509,22 +479,35 @@ if [[ "$1" != "clear" && "$1" != "build" && "$1" != "help" && "$1" != "test" ]];
       configure_venv
       configure_conan
       prepare_conandata_yml
-      if (( cuda == 0)); then
-        nccl=0
-        echo "Cuda will not be installed"
-        remove_cuda_configs
-      else
-        configure_nvidia_drivers
-        configure_cuda_toolkit
-        if (( nccl == 0)); then
-                remove_nccl
-                echo "NCCL Library will not be included"
-              else
-                install_nccl
-              fi
-      fi
-      apply_names
-fi
+      cmd_cuda
+}
+
+for arg in "$@"; do
+  case $arg in
+    --*=*)
+      key="${arg%%=*}"   # Extract part before '='
+      value="${arg#*=}"  # Extract part after '='
+      key="${key#--}"    # Remove leading '--' from key
+      declare "$key=$value"
+      ;;
+    *)
+      case $arg in
+         cpp) cuda=0; nccl=0; echo "pure cpp build config"; ;;
+         test) [[ -n "$2" ]] && eval "$2";;
+         clear|build|help) eval "cmd_$arg" ;;
+         dir) project_name="$(basename "$PWD")" ;;
+      esac
+      echo "Non Build Param: $arg"
+      ;;
+  esac
+done
+
+
+show_current_configs
+case "$1" in
+  clear|build|help|test)  ;;
+  *) cmd_bootstrap;;
+esac
 
 
 
